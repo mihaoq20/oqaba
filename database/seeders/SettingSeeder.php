@@ -28,5 +28,15 @@ class SettingSeeder extends Seeder
         foreach ($settings as $setting) {
             Setting::updateOrCreate(['key' => $setting['key']], $setting);
         }
+
+        // Explicit per-type reward defaults (master prompt §17 «مقدار پیش‌فرض صریح»):
+        // every reward type exists with an explicit 0% rate, so no code path can
+        // ever read a missing setting and fall back implicitly.
+        foreach (\App\Services\RewardEngineService::REWARD_TYPES as $type) {
+            Setting::firstOrCreate(['key' => "{$type}_percent"], ['value' => 0]);
+        }
+
+        // Financial rule version recorded on every ledger entry.
+        Setting::firstOrCreate(['key' => 'financial_rule_version'], ['value' => '1.0.0']);
     }
 }

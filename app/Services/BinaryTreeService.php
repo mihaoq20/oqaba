@@ -9,6 +9,12 @@ use Illuminate\Support\Collection;
 class BinaryTreeService
 {
     /**
+     * Hard cap for any tree traversal (master prompt §23 «cycle-safe»).
+     * No walk may visit more than this many nodes, regardless of data.
+     */
+    public const MAX_DEPTH = 10;
+
+    /**
      * Place a user in the binary tree under their sponsor (idempotent).
      *
      * If the user already has a node it is returned unchanged. Without a
@@ -49,8 +55,14 @@ class BinaryTreeService
      *
      * @return array{0: int, 1: string} [parent_id, position]
      */
-    public function findSlot(BinaryTree $parent): array
+    public function findSlot(BinaryTree $parent, array $visited = []): array
     {
+        if (count($visited) >= self::MAX_DEPTH || isset($visited[$parent->id])) {
+            // Cycle guard (§23): the tree data is corrupt — fail loudly instead
+            // of recursing forever.
+            throw new \RuntimeException('درخت باینری در حالت چرخه است؛ جای‌گذاری امکان‌پذیر نیست.');
+        }
+
         if (! $parent->hasLeftChild()) {
             return [$parent->id, 'left'];
         }
@@ -65,7 +77,7 @@ class BinaryTreeService
         $leftTotal = $this->subtreeVolume($left);
         $rightTotal = $this->subtreeVolume($right);
 
-        return $this->findSlot($leftTotal <= $rightTotal ? $left : $right);
+        return $this->findSlot($leftTotal <= $rightTotal ? $left : $right, $visited + [$parent->id => true]);
     }
 
     /**
@@ -79,15 +91,21 @@ class BinaryTreeService
     }
 
     /**
-     * Compute a node's level by walking up to the root.
+     * Compute a node's level by walking up to the root (cycle-safe).
      */
     protected function levelOf(int $nodeId): int
     {
         $level = 0;
         $current = BinaryTree::find($nodeId);
+        $visited = [$nodeId => true];
 
-        while ($current && $current->parent_id) {
-            $current = BinaryTree::find($current->parent_id);
+        while ($current && $current->parent_id && $level < self::MAX_DEPTH) {
+            $parentId = (int) $current->parent_id;
+            if (isset($visited[$parentId])) {
+                break; // cycle guard
+            }
+            $visited[$parentId] = true;
+            $current = BinaryTree::find($parentId);
             $level++;
         }
 
@@ -95,7 +113,7 @@ class BinaryTreeService
     }
 
     /**
-     * The upline (ancestors) of a user, nearest first, up to $depth.
+     * The upline (ancestors) of a user, nearest first, up to $depth (cycle-safe).
      *
      * @return Collection<int, User>
      */
@@ -107,11 +125,18 @@ class BinaryTreeService
             return collect();
         }
 
+        $depth = min(max(1, $depth), self::MAX_DEPTH);
+
         $upline = collect();
         $current = $node->parent;
+        $visited = [(int) $node->id => true];
         $count = 0;
 
         while ($current && $count < $depth) {
+            if (isset($visited[(int) $current->id])) {
+                break; // cycle guard (A→B→A …)
+            }
+            $visited[(int) $current->id] = true;
             $upline->push($current->user);
             $current = $current->parent;
             $count++;
@@ -141,8 +166,13 @@ class BinaryTreeService
         $updates = collect();
         $child = $node;
         $parent = $node->parent;
+        $visited = [(int) $node->id => true];
 
         while ($parent) {
+            if (isset($visited[(int) $parent->id])) {
+                break; // cycle guard — never propagate into a loop twice
+            }
+            $visited[(int) $parent->id] = true;
             $leg = $child->position === 'left' ? 'left' : 'right';
             $column = $leg . '_volume';
 

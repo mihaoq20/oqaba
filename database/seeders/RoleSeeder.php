@@ -29,6 +29,17 @@ class RoleSeeder extends Seeder
                 'name' => 'buyer',
                 'description' => 'Regular customer who can purchase products'
             ],
+            // Master prompt §10 — the 11 core roles, seeded explicitly.
+            ['name' => 'super_admin', 'description' => 'مدیر کل سیستم (super admin)'],
+            ['name' => 'support', 'description' => 'پشتیبانی'],
+            ['name' => 'accountant', 'description' => 'حسابدار'],
+            ['name' => 'finance', 'description' => 'مالی'],
+            ['name' => 'ops', 'description' => 'عملیات'],
+            ['name' => 'marketing', 'description' => 'بازاریابی'],
+            ['name' => 'partner_admin', 'description' => 'مدیر شریک'],
+            ['name' => 'partner_ops', 'description' => 'عملیات شریک'],
+            ['name' => 'auditor', 'description' => 'ممیزی'],
+            ['name' => 'viewer', 'description' => 'دسترسی فقط‌خواندنی'],
         ];
 
         foreach ($roles as $role) {

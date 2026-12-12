@@ -2,11 +2,12 @@
 
 namespace App\Http\Controllers\Seller;
 
+use App\Exceptions\WalletException;
 use App\Http\Controllers\Controller;
-use App\Models\Setting;
 use App\Models\VendorEarning;
 use App\Models\WithdrawalRequest;
 use App\Services\VendorCommissionService;
+use App\Services\VendorWalletService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -19,7 +20,8 @@ class CommissionController extends Controller
     public function index(): View
     {
         $user = auth()->user();
-        $service = app(VendorCommissionService::class);
+        $commission = app(VendorCommissionService::class);
+        $wallet = app(VendorWalletService::class);
 
         $earnings = VendorEarning::with(['order', 'product'])
             ->where('user_id', $user->id)
@@ -31,32 +33,31 @@ class CommissionController extends Controller
             ->take(10)
             ->get();
 
-        $pending = $service->pendingEarnings($user);
-        $reserved = (float) WithdrawalRequest::where('user_id', $user->id)
+        // Exact decimal strings (float ممنوب, §14 rule 14); cast to float only for display.
+        $pending = $commission->pendingEarnings($user);
+        $reserved = (string) WithdrawalRequest::where('user_id', $user->id)
             ->where('status', 'pending')
             ->sum('amount');
 
         $stats = [
-            'pending' => $pending,
-            'reserved' => $reserved,
-            'available' => max(0, round($pending - $reserved, 2)),
-            'total' => $service->totalEarnings($user),
-            'commission_percent' => $service->commissionPercent(),
-            'min_withdrawal' => (float) Setting::get('vendor_min_withdrawal', 0),
+            'pending' => (float) $pending,
+            'reserved' => (float) $reserved,
+            'available' => (float) $wallet->available($user),
+            'total' => (float) $commission->totalEarnings($user),
+            'commission_percent' => (float) $commission->commissionPercent(),
+            'min_withdrawal' => (float) $wallet->minimum(),
         ];
 
         return view('seller.commission.index', compact('earnings', 'withdrawals', 'stats'));
     }
 
     /**
-     * Create a withdrawal request.
+     * Create a withdrawal request (idempotent, race-safe — see VendorWalletService).
      */
     public function storeWithdrawal(Request $request): RedirectResponse
     {
         $user = auth()->user();
-        $service = app(VendorCommissionService::class);
-
-        $minWithdrawal = (float) Setting::get('vendor_min_withdrawal', 0);
+        $wallet = app(VendorWalletService::class);
 
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'min:1'],
@@ -64,34 +65,19 @@ class CommissionController extends Controller
             'account_info' => ['required', 'string', 'max:255'],
         ]);
 
-        $amount = (float) $data['amount'];
-
-        if ($minWithdrawal > 0 && $amount < $minWithdrawal) {
-            return back()->with('error', "Minimum withdrawal amount is {$minWithdrawal}.");
+        // Idempotency (§17 rule 13): the service derives a deterministic key
+        // from the withdrawal intent, so a double-click, retry or cross-session
+        // replay of the same submission returns the original row — no dup.
+        try {
+            $wallet->requestWithdrawal(
+                $user,
+                (string) $data['amount'],
+                $data['payment_method'],
+                $data['account_info']
+            );
+        } catch (WalletException $e) {
+            return back()->with('error', $e->getMessage());
         }
-
-        // Available = pending earnings minus amounts already reserved by pending requests.
-        $pending = $service->pendingEarnings($user);
-        $reserved = (float) WithdrawalRequest::where('user_id', $user->id)
-            ->where('status', 'pending')
-            ->sum('amount');
-        $available = round($pending - $reserved, 2);
-
-        if ($available <= 0) {
-            return back()->with('error', 'You have no available balance to withdraw.');
-        }
-
-        if ($amount > $available) {
-            return back()->with('error', 'Requested amount exceeds your available balance.');
-        }
-
-        WithdrawalRequest::create([
-            'user_id' => $user->id,
-            'amount' => $amount,
-            'payment_method' => $data['payment_method'],
-            'account_info' => $data['account_info'],
-            'status' => 'pending',
-        ]);
 
         return redirect()->route('seller.commission.index')->with('success', 'Withdrawal request submitted.');
     }

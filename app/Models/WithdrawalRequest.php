@@ -13,6 +13,7 @@ class WithdrawalRequest extends Model
     protected $fillable = [
         'user_id', 'amount', 'payment_method', 'account_info',
         'status', 'admin_note', 'processed_at',
+        'idempotency_key', 'rule_version', 'currency',
     ];
 
     protected $casts = [

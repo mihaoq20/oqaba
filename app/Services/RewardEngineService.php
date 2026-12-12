@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\Referral;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\MoneyMath;
 
 class RewardEngineService
 {
@@ -63,12 +64,13 @@ class RewardEngineService
     {
         $buyer = $order->user;
         $amount = (float) $order->final_amount;
+        $base = MoneyMath::normalize($order->final_amount);
 
         // Place the buyer in the binary tree under their sponsor (idempotent).
         $sponsor = $buyer->referred_by ? User::find($buyer->referred_by) : null;
         $this->binaryTree->place($buyer, $sponsor);
 
-        $credited = 0.0;
+        $credited = '0.00';
         $count = 0;
 
         // 1. Binary tree: pair & balance bonuses for each affected ancestor.
@@ -84,7 +86,7 @@ class RewardEngineService
             );
             if ($pair > 0) {
                 $this->credit($ancestor, $pair, 'pair_bonus', $order, "پاداش جفت سفارش #{$order->id}");
-                $credited += $pair;
+                $credited = MoneyMath::add($credited, (string) $pair);
                 $count++;
             }
 
@@ -94,7 +96,7 @@ class RewardEngineService
             );
             if ($balance > 0) {
                 $this->credit($ancestor, $balance, 'balance_bonus', $order, "پاداش تعادل سفارش #{$order->id}");
-                $credited += $balance;
+                $credited = MoneyMath::add($credited, (string) $balance);
                 $count++;
             }
         }
@@ -102,10 +104,10 @@ class RewardEngineService
         // 2. Sponsor bonus (direct sponsor).
         $sponsor = $this->directSponsor($buyer);
         if ($sponsor) {
-            $bonus = $this->percent($amount, 'sponsor_bonus_percent');
-            if ($bonus > 0) {
+            $bonus = $this->percent($base, 'sponsor_bonus_percent');
+            if (MoneyMath::compare($bonus, '0') > 0) {
                 $this->credit($sponsor, $bonus, 'sponsor_bonus', $order, "پاداش اسپانسر سفارش #{$order->id}");
-                $credited += $bonus;
+                $credited = MoneyMath::add($credited, $bonus);
                 $count++;
             }
         }
@@ -113,10 +115,10 @@ class RewardEngineService
         // 3. Depth bonus (upline levels 2..N, skipping the direct sponsor).
         $depthLevels = max(1, $this->rate('depth_bonus_levels', 7));
         foreach ($this->binaryTree->upline($buyer, $depthLevels)->slice(1) as $ancestor) {
-            $bonus = $this->percent($amount, 'depth_bonus_percent');
-            if ($bonus > 0) {
+            $bonus = $this->percent($base, 'depth_bonus_percent');
+            if (MoneyMath::compare($bonus, '0') > 0) {
                 $this->credit($ancestor, $bonus, 'depth_bonus', $order, "پاداش عمق سفارش #{$order->id}");
-                $credited += $bonus;
+                $credited = MoneyMath::add($credited, $bonus);
                 $count++;
             }
         }
@@ -128,17 +130,17 @@ class RewardEngineService
             ->count();
 
         if ($priorPaid === 0) {
-            $bonus = $this->percent($amount, 'first_purchase_bonus_percent');
-            if ($bonus > 0) {
+            $bonus = $this->percent($base, 'first_purchase_bonus_percent');
+            if (MoneyMath::compare($bonus, '0') > 0) {
                 $this->credit($buyer, $bonus, 'first_purchase_bonus', $order, 'پاداش خرید اول');
-                $credited += $bonus;
+                $credited = MoneyMath::add($credited, $bonus);
                 $count++;
             }
         } else {
-            $bonus = $this->percent($amount, 'repeat_purchase_bonus_percent');
-            if ($bonus > 0) {
+            $bonus = $this->percent($base, 'repeat_purchase_bonus_percent');
+            if (MoneyMath::compare($bonus, '0') > 0) {
                 $this->credit($buyer, $bonus, 'repeat_purchase_bonus', $order, 'پاداش خرید تکراری');
-                $credited += $bonus;
+                $credited = MoneyMath::add($credited, $bonus);
                 $count++;
             }
         }
@@ -150,24 +152,29 @@ class RewardEngineService
         if ($referral && $referral->referrer_id !== $sponsor?->id) {
             $referrer = User::find($referral->referrer_id);
             if ($referrer) {
-                $bonus = $this->percent($amount, 'referral_bonus_percent');
-                if ($bonus > 0) {
+                $bonus = $this->percent($base, 'referral_bonus_percent');
+                if (MoneyMath::compare($bonus, '0') > 0) {
                     $this->credit($referrer, $bonus, 'referral_bonus', $order, "پاداش معرفی سفارش #{$order->id}");
-                    $credited += $bonus;
+                    $credited = MoneyMath::add($credited, $bonus);
                     $count++;
                 }
             }
         }
 
-        return ['credited' => round($credited, 2), 'rewards' => $count];
+        return ['credited' => (float) $credited, 'rewards' => $count];
     }
 
     /**
      * Credit a reward to a user by dispatching a ProcessReward job.
      */
-    public function credit(User $user, float $amount, string $type, ?Order $order, string $description): void
+    public function credit(User $user, float|string $amount, string $type, ?Order $order, string $description): void
     {
-        ProcessReward::dispatch($user->id, $order?->id, $type, $amount, $description);
+        // Deterministic per (order, user, type) key => replay-safe credit (§14 rule 13).
+        $key = $order
+            ? "reward:{$order->id}:{$user->id}:{$type}"
+            : "manual:{$user->id}:{$type}:" . now()->timestamp;
+
+        ProcessReward::dispatch($user->id, $order?->id, $type, (float) MoneyMath::normalize($amount), $description, $key);
     }
 
     /**
@@ -185,11 +192,11 @@ class RewardEngineService
     }
 
     /**
-     * Compute a percentage of an amount from a settings rate.
+     * Compute a percentage of an amount from a settings rate (exact decimals).
      */
-    protected function percent(float $amount, string $key): float
+    protected function percent(float|string $amount, string $key): string
     {
-        return round($amount * ($this->rate($key) / 100), 2);
+        return MoneyMath::percent(MoneyMath::normalize($amount), (string) $this->rate($key));
     }
 
     /**

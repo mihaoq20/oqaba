@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+use RuntimeException;
 class Reward extends Model
 {
     use HasFactory;
@@ -15,6 +16,21 @@ class Reward extends Model
     protected $casts = [
         'amount' => 'decimal:2',
     ];
+
+    /**
+     * Reward history is part of the financial record (§17: «تغییر سابقه مالی ممنوع است») —
+     * rows are append-only; corrections happen via ledger reversal events.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (self $reward): void {
+            throw new RuntimeException('Reward rows are append-only; use a ledger reversal event instead.');
+        });
+
+        static::deleting(function (self $reward): void {
+            throw new RuntimeException('Reward rows are append-only and cannot be deleted.');
+        });
+    }
 
     /**
      * Get the user who received this reward.

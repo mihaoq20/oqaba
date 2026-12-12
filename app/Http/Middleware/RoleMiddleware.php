@@ -21,7 +21,8 @@ class RoleMiddleware
             return redirect()->route('login');
         }
 
-        if (! in_array($user->role?->name, $roles)) {
+        // Multi-role check (§10): primary users.role_id ∪ user_role pivot.
+        if (! $user->hasAnyRole($roles)) {
             abort(403, 'You do not have permission to access this area.');
         }
 

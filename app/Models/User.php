@@ -43,6 +43,15 @@ class User extends Authenticatable
     }
 
     /**
+     * Additional roles granted through the user_role pivot (multi-role, §10).
+     * users.role_id remains the primary role; this relation holds extras.
+     */
+    public function roles(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(Role::class, 'user_role');
+    }
+
+    /**
      * The vendor profile of this user (if any).
      */
     public function vendorProfile(): \Illuminate\Database\Eloquent\Relations\HasOne
@@ -115,11 +124,40 @@ class User extends Authenticatable
     }
 
     /**
-     * Check if user has a specific role.
+     * Check if user has a specific role (primary role only).
      */
     public function hasRole(string $role): bool
     {
         return $this->role?->name === $role;
+    }
+
+    /**
+     * Check if the user holds ANY of the given roles — the primary role_id
+     * union the user_role pivot (master prompt §10 multi-role).
+     *
+     * @param  string|string[]  $roles
+     */
+    public function hasAnyRole(string|array $roles): bool
+    {
+        $roles = array_values(array_filter((array) $roles));
+        if ($roles === []) {
+            return true;
+        }
+
+        if ($this->role?->name !== null && in_array($this->role->name, $roles, true)) {
+            return true;
+        }
+
+        if ($this->relationLoaded('roles')) {
+            $pivotNames = $this->roles->pluck('name')->all();
+        } else {
+            $pivotRoleIds = \Illuminate\Support\Facades\DB::table('user_role')
+                ->where('user_id', $this->getKey())
+                ->pluck('role_id');
+            $pivotNames = Role::whereIn('id', $pivotRoleIds)->pluck('name')->all();
+        }
+
+        return ! empty(array_intersect($pivotNames, $roles));
     }
 
     /**

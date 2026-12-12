@@ -13,12 +13,14 @@ class VendorEarning extends Model
     protected $fillable = [
         'user_id', 'order_id', 'product_id', 'sale_amount',
         'commission', 'vendor_share', 'status', 'settled_at',
+        'settled_amount', 'rule_version', 'currency',
     ];
 
     protected $casts = [
         'sale_amount' => 'decimal:2',
         'commission' => 'decimal:2',
         'vendor_share' => 'decimal:2',
+        'settled_amount' => 'decimal:2',
         'settled_at' => 'datetime',
     ];
 

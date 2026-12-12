@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Exceptions\WalletException;
 use App\Http\Controllers\Controller;
 use App\Models\Role;
 use App\Models\VendorProfile;
 use App\Models\WithdrawalRequest;
-use App\Services\VendorCommissionService;
+use App\Services\VendorWalletService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class VendorController extends Controller
@@ -96,28 +96,31 @@ class VendorController extends Controller
     }
 
     /**
-     * Approve a withdrawal request and mark the related earnings as settled.
+     * Approve a withdrawal request.
+     *
+     * Delegates to the wallet service: locks the row, settles EXACTLY this
+     * request's amount from the vendor's pending earnings (partial settlement
+     * via vendor_earnings.settled_amount) and marks it paid — once.
      */
-    public function approveWithdrawal(int $id): RedirectResponse
+    public function approveWithdrawal(Request $request, int $id): RedirectResponse
     {
+        $request->validate([
+            'admin_note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
         $withdrawal = WithdrawalRequest::findOrFail($id);
 
-        return DB::transaction(function () use ($withdrawal) {
-            $withdrawal->update([
-                'status' => 'paid',
-                'processed_at' => now(),
-                'admin_note' => 'Approved by admin.',
-            ]);
+        try {
+            app(VendorWalletService::class)->approve($withdrawal, $request->input('admin_note', 'Approved by admin.'));
+        } catch (WalletException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
-            // Settle the vendor's pending earnings that cover this amount.
-            app(VendorCommissionService::class)->settle($withdrawal->user);
-
-            return redirect()->route('admin.vendors.withdrawals')->with('success', 'Withdrawal approved and marked paid.');
-        });
+        return redirect()->route('admin.vendors.withdrawals')->with('success', 'Withdrawal approved and marked paid.');
     }
 
     /**
-     * Reject a withdrawal request.
+     * Reject a withdrawal request (releases its reservation).
      */
     public function rejectWithdrawal(Request $request, int $id): RedirectResponse
     {
@@ -126,11 +129,12 @@ class VendorController extends Controller
         ]);
 
         $withdrawal = WithdrawalRequest::findOrFail($id);
-        $withdrawal->update([
-            'status' => 'rejected',
-            'processed_at' => now(),
-            'admin_note' => $request->input('admin_note', 'Rejected by admin.'),
-        ]);
+
+        try {
+            app(VendorWalletService::class)->reject($withdrawal, $request->input('admin_note', 'Rejected by admin.'));
+        } catch (WalletException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
         return redirect()->route('admin.vendors.withdrawals')->with('success', 'Withdrawal rejected.');
     }
