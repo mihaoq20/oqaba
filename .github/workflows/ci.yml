@@ -46,44 +46,46 @@ jobs:
       - name: Run test suite
         run: php artisan test --compact
 
-      - name: Test result JSON (for CI inspection)
-        if: failure()
-        run: php artisan test --compact --json > ci-test-result.json
-        continue-on-error: true
-
-      - name: Publish failure log to ci-failure-branch
+      - name: Diagnose and publish failure (curl)
         if: failure()
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_COLOR: "1"
         run: |
           set +e
+          php artisan test --compact > CI_TEST_OUT.txt 2>&1
+          TEST_RC=$?
           {
-            echo "# OQABA CI failure log"
+            echo "# OQABA CI failure log — commit ${GITHUB_SHA}"
             echo
-            echo "run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "commit: ${GITHUB_SHA}"
-            echo
-            echo '## php -v'
             php -v
             echo
             echo '## extensions'
             php -m
             echo
-            echo '## sqlite version'
-            php -r "echo 'sqlite3: ' . (function_exists('sqlite3_libversion') ? sqlite3_libversion() : 'n/a') . PHP_EOL;"
-            echo
-            echo '## artisan test (full output)'
-            php artisan test 2>&1
-            echo "artisan test exit code: $?"
+            echo '## artisan test --compact (exit ' ${TEST_RC} ')'
+            cat CI_TEST_OUT.txt
           } > CI_FAILURE_LOG.md
-          mkdir -p /tmp/failure-branch
-          cd /tmp/failure-branch
-          git init -q -b ci-failure-branch
-          cp "${GITHUB_WORKSPACE}/CI_FAILURE_LOG.md" .
-          git config user.name "oqaba-ci"
-          git config user.email "oqaba-ci@users.noreply.github.com"
-          git add CI_FAILURE_LOG.md
-          git commit -q -m "CI failure log for ${GITHUB_SHA}"
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push -f origin ci-failure-branch
-          echo "published"
+          DESC=$(sed 's/\x1b\[[0-9;]*m//g' CI_TEST_OUT.txt | tail -n 15 | tr '\n' ' | ' | cut -c1-139)
+          [ -n "$DESC" ] || DESC='CI failed; see CI_FAILURE_LOG.md on ci-failure-branch'
+          echo "### CI auto-diagnostics" >> "${GITHUB_STEP_SUMMARY}"
+          echo "status desc: ${DESC}" >> "${GITHUB_STEP_SUMMARY}"
+          echo '## tail of test output' >> "${GITHUB_STEP_SUMMARY}"
+          tail -n 40 CI_TEST_OUT.txt >> "${GITHUB_STEP_SUMMARY}"
+          echo '## commit status POST' >> "${GITHUB_STEP_SUMMARY}"
+          STATUS_OUT=$(curl -s -X POST "https://api.github.com/repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            -d "$(php -r 'echo json_encode(["state"=>"failure","description"=>$argv[1],"context"=>"ci/diag"]);' "$DESC")")
+          echo "${STATUS_OUT:0:400}" >> "${GITHUB_STEP_SUMMARY}"
+          echo '## contents API PUT' >> "${GITHUB_STEP_SUMMARY}"
+          B64=$(base64 -w0 CI_FAILURE_LOG.md)
+          CONTENTS_OUT=$(curl -s -X PUT "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/CI_FAILURE_LOG.md" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            -d "$(php -r 'echo json_encode(["message"=>"CI failure log for ".getenv("GITHUB_SHA"),"content"=>$argv[1],"branch"=>"ci-failure-branch"]);' "$B64")")
+          echo "${CONTENTS_OUT:0:400}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "diag done" >> "${GITHUB_STEP_SUMMARY}"
+          echo "diag done"
