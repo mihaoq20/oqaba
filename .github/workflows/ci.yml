@@ -50,3 +50,13 @@ jobs:
         if: failure()
         run: php artisan test --compact --json > ci-test-result.json
         continue-on-error: true
+
+      - name: Post failure details to commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          php artisan test --compact 2>&1 | tail -n 100 > ci-failure-tail.txt
+          { echo "## CI failure tail (auto-posted for inspection)"; echo '```text'; cat ci-failure-tail.txt; echo '```'; } > ci-failure-body.md
+          gh api repos/"$GITHUB_REPOSITORY"/commits/"$GITHUB_SHA"/comments -f body="$(cat ci-failure-body.md)"
+        continue-on-error: true
