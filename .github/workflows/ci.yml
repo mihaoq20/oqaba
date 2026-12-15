@@ -51,17 +51,39 @@ jobs:
         run: php artisan test --compact --json > ci-test-result.json
         continue-on-error: true
 
-      - name: Post failure details to issue
+      - name: Publish failure log to ci-failure-branch
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          php artisan test --compact 2>&1 | tail -n 120 > ci-failure-tail.txt
-          { echo "## CI failure tail (auto-posted for inspection)"; echo "commit: $GITHUB_SHA"; echo ""; cat ci-failure-tail.txt; } > ci-failure-body.txt
-          SEARCH=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '[.[] | select(.title == "CI failure log (auto)")][0].number // empty')
-          if [ -n "$SEARCH" ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$SEARCH" -f body="$(cat ci-failure-body.txt)"
-          else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="CI failure log (auto)" -f body="$(cat ci-failure-body.txt)"
-          fi
-        continue-on-error: true
+          set +e
+          {
+            echo "# OQABA CI failure log"
+            echo
+            echo "run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "commit: ${GITHUB_SHA}"
+            echo
+            echo '## php -v'
+            php -v
+            echo
+            echo '## extensions'
+            php -m
+            echo
+            echo '## sqlite version'
+            php -r "echo 'sqlite3: ' . (function_exists('sqlite3_libversion') ? sqlite3_libversion() : 'n/a') . PHP_EOL;"
+            echo
+            echo '## artisan test (full output)'
+            php artisan test 2>&1
+            echo "artisan test exit code: $?"
+          } > CI_FAILURE_LOG.md
+          mkdir -p /tmp/failure-branch
+          cd /tmp/failure-branch
+          git init -q -b ci-failure-branch
+          cp "${GITHUB_WORKSPACE}/CI_FAILURE_LOG.md" .
+          git config user.name "oqaba-ci"
+          git config user.email "oqaba-ci@users.noreply.github.com"
+          git add CI_FAILURE_LOG.md
+          git commit -q -m "CI failure log for ${GITHUB_SHA}"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -f origin ci-failure-branch
+          echo "published"
