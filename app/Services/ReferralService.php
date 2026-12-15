@@ -6,6 +6,7 @@ use App\Jobs\ProcessReward;
 use App\Models\Referral;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\MoneyMath;
 use Illuminate\Support\Str;
 
 class ReferralService
@@ -79,12 +80,12 @@ class ReferralService
             $newUser->update(['referred_by' => $referrer->id]);
         }
 
-        if ($referral->reward_amount > 0) {
+        if (MoneyMath::compare(MoneyMath::normalize($referral->reward_amount), '0') > 0) {
             ProcessReward::dispatch(
                 $referrer->id,
                 null,
                 'referral_bonus',
-                (float) $referral->reward_amount,
+                MoneyMath::normalize($referral->reward_amount),
                 "پاداش معرفی کاربر {$newUser->name}"
             );
         }
@@ -93,10 +94,10 @@ class ReferralService
     }
 
     /**
-     * The configured signup reward amount (0 if unset).
+     * The configured signup reward amount (0 if unset), as an exact decimal.
      */
-    protected function signupReward(): float
+    protected function signupReward(): string
     {
-        return (float) Setting::get('referral_reward_amount', 0);
+        return MoneyMath::normalize(Setting::get('referral_reward_amount', 0));
     }
 }

@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ProfileController;
 use App\Http\Controllers\Api\ReferralController;
 use App\Http\Controllers\Api\RewardController as ApiRewardController;
+use App\Http\Controllers\Api\TransferController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -33,7 +34,8 @@ Route::prefix('v1')->group(function () {
     Route::get('/products/{id}', [ProductController::class, 'show']);
 
     // ─── Authenticated (Sanctum token) ─────────────────────────────────────
-    Route::middleware('auth:sanctum')->group(function () {
+    // OI-10: per-user baseline rate limit on the whole group (1000/min backstop).
+    Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
 
         // Auth
         Route::get('/auth/me', [AuthController::class, 'me']);
@@ -46,7 +48,9 @@ Route::prefix('v1')->group(function () {
         Route::delete('/cart/{itemId}', [CartController::class, 'destroy']);
 
         // Checkout
-        Route::post('/checkout', [CheckoutController::class, 'store']);
+        // OI-10: checkout is the rewards-triggering operation — tight per-user limit.
+        Route::post('/checkout', [CheckoutController::class, 'store'])
+            ->middleware('throttle:rewards');
 
         // Orders
         Route::get('/orders', [OrderController::class, 'index']);
@@ -58,6 +62,10 @@ Route::prefix('v1')->group(function () {
         // Rewards (user's own reward history)
         Route::get('/rewards', [ApiRewardController::class, 'index']);
         Route::get('/rewards/summary', [ApiRewardController::class, 'summary']);
+
+        // OI-7: user-to-user wallet transfer (rate-limited via OI-10).
+        Route::post('/transfer', [TransferController::class, 'store'])
+            ->middleware('throttle:transfer');
 
         // Profile
         Route::get('/profile', [ProfileController::class, 'index']);

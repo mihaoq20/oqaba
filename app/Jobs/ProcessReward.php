@@ -7,18 +7,26 @@ use App\Models\Reward;
 use App\Models\User;
 use App\Support\MoneyMath;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 
-class ProcessReward implements ShouldQueue
+class ProcessReward implements ShouldQueue, ShouldBeUnique
 {
     use Dispatchable;
     use InteractsWithQueue;
     use Queueable;
     use SerializesModels;
+
+    /**
+     * How long (seconds) to hold the unique lock for this job.
+     * 30s is generous enough for the credit to complete,
+     * short enough to release quickly if the worker dies.
+     */
+    public int $uniqueFor = 30;
 
     /**
      * The number of times the job may be attempted.
@@ -42,6 +50,7 @@ class ProcessReward implements ShouldQueue
     /**
      * Create a new job instance.
      *
+     * @param  float|string  $amount  Exact decimal string preferred (§14 rule 14).
      * @param  string|null  $idempotencyKey  Unique key that makes the credit
      *                                        replay-safe (webhook replay / retry).
      */
@@ -49,7 +58,7 @@ class ProcessReward implements ShouldQueue
         public int $userId,
         public ?int $orderId,
         public string $rewardType,
-        public float $amount,
+        public float|string $amount,
         public string $description,
         public ?string $idempotencyKey = null,
     ) {}
@@ -69,6 +78,15 @@ class ProcessReward implements ShouldQueue
     }
 
     /**
+     * ShouldBeUnique: the queue worker uses this to deduplicate concurrent jobs.
+     * Two jobs with the same unique ID can only run one at a time (§23-17).
+     */
+    public function uniqueId(): string
+    {
+        return $this->idempotencyKey();
+    }
+
+    /**
      * Execute the job: credit the balance and record the payout.
      *
      * Idempotent (master prompt §14 rule 13): the entire effect of the job is
@@ -78,7 +96,7 @@ class ProcessReward implements ShouldQueue
      */
     public function handle(): void
     {
-        if ($this->amount <= 0) {
+        if (MoneyMath::compare(MoneyMath::normalize($this->amount), '0') <= 0) {
             return;
         }
 
@@ -108,7 +126,7 @@ class ProcessReward implements ShouldQueue
                 'processed_at' => now(),
                 'idempotency_key' => $key,
                 'source' => 'order_paid',
-                'rule_version' => \App\Models\Setting::get('financial_rule_version', '1.0.0'),
+                'rule_version' => app(\App\Services\RateResolverService::class)->activeVersionString(),
                 'currency' => \App\Models\Setting::get('currency', 'IRR'),
             ]);
 
@@ -123,6 +141,7 @@ class ProcessReward implements ShouldQueue
                 'type' => $this->rewardType,
                 'amount' => $amount,
                 'status' => 'completed',
+                'rule_version' => app(\App\Services\RateResolverService::class)->activeVersionString(),
             ]);
         });
     }

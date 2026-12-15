@@ -2,9 +2,12 @@
 .DS_Store
 .env
 .env.backup
+.env.backup-*
 .env.production
 .phpactor.json
 .phpunit.result.cache
+.t*.txt
+.test_out.txt
 /.codex
 /.cursor/
 /.idea

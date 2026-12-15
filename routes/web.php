@@ -1,11 +1,13 @@
 <?php
 
+use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\BrandController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\RewardController;
+use App\Http\Controllers\Admin\RateVersionController;
 use App\Http\Controllers\Admin\SettingController;
 use App\Http\Controllers\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Admin\VendorController;
@@ -105,6 +107,16 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
     Route::get('/vendors/withdrawals', [VendorController::class, 'withdrawals'])->name('vendors.withdrawals');
     Route::patch('/vendors/withdrawals/{id}/approve', [VendorController::class, 'approveWithdrawal'])->name('vendors.withdrawals.approve');
     Route::patch('/vendors/withdrawals/{id}/reject', [VendorController::class, 'rejectWithdrawal'])->name('vendors.withdrawals.reject');
+
+    // OI-3: versioned financial rate sets (admin).
+    Route::get('/rates', [RateVersionController::class, 'index'])->name('rates.index');
+    Route::post('/rates', [RateVersionController::class, 'store'])->name('rates.store');
+    Route::get('/rates/{version}', [RateVersionController::class, 'show'])->name('rates.show');
+    Route::patch('/rates/{version}', [RateVersionController::class, 'update'])->name('rates.update');
+    Route::delete('/rates/{version}', [RateVersionController::class, 'destroy'])->name('rates.destroy');
+
+    // OI-11: audit trail browsing (Phase 11) — read-only, filtered, paginated.
+    Route::get('/audit-logs', [AuditLogController::class, 'index'])->name('audit-logs.index');
 });
 
 // ─── Seller dashboard ────────────────────────────────────────────────────────

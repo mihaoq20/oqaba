@@ -14,7 +14,8 @@ class Order extends Model
     protected $fillable = [
         'order_number', 'user_id', 'total_amount', 'discount_amount',
         'final_amount', 'refunded_amount', 'status', 'payment_method',
-        'payment_status', 'shipping_address', 'shipping_phone', 'notes'
+        'payment_status', 'shipping_address', 'shipping_phone', 'notes',
+        'suspicious', 'fraud_reasons'
     ];
 
     protected $casts = [
@@ -22,6 +23,8 @@ class Order extends Model
         'discount_amount' => 'decimal:2',
         'final_amount' => 'decimal:2',
         'refunded_amount' => 'decimal:2',
+        'suspicious' => 'boolean',
+        'fraud_reasons' => 'array',
     ];
 
     /**

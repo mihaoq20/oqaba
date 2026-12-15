@@ -2,16 +2,18 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\DeletesPublicFiles;
 use App\Http\Controllers\Controller;
 use App\Models\Brand;
 use App\Models\Category;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class CategoryController extends Controller
 {
+    use DeletesPublicFiles;
+
     public function index(): View
     {
         $categories = Category::with('brand')->latest()->paginate(20);
@@ -52,9 +54,7 @@ class CategoryController extends Controller
         $data['slug'] = $this->generateSlug($request->name, $request->input('slug'), $category->id);
 
         if ($request->hasFile('image')) {
-            if ($category->image && Storage::disk('public')->exists($category->image)) {
-                Storage::disk('public')->delete($category->image);
-            }
+            $this->deletePublicFile($category->image);
             $data['image'] = $request->file('image')->store('categories', 'public');
         }
 
@@ -71,9 +71,7 @@ class CategoryController extends Controller
             return redirect()->back()->with('error', 'Cannot delete a category that has products.');
         }
 
-        if ($category->image && Storage::disk('public')->exists($category->image)) {
-            Storage::disk('public')->delete($category->image);
-        }
+        $this->deletePublicFile($category->image);
 
         $category->delete();
 

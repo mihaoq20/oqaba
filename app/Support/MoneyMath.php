@@ -24,6 +24,14 @@ final class MoneyMath
         return bcsub($a, $b, $scale);
     }
 
+    /**
+     * Negate a decimal amount (0 − amount) — the debit leg of a ledger pair.
+     */
+    public static function negate(string $amount, int $scale = self::SCALE): string
+    {
+        return self::sub('0', $amount, $scale);
+    }
+
     public static function mul(string $a, string $b, int $scale = self::SCALE): string
     {
         return bcmul($a, $b, $scale);

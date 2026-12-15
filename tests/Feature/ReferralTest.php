@@ -58,8 +58,9 @@ class ReferralTest extends TestCase
         $this->assertSame($referrer->id, auth()->user()->referred_by);
 
         // Referrer credited with the signup reward.
+        // §14 rule 14 — amount travels as an exact decimal string, never a float.
         Queue::assertPushed(ProcessReward::class, function (ProcessReward $job) use ($referrer) {
-            return $job->userId === $referrer->id && $job->amount === 5.0;
+            return $job->userId === $referrer->id && $job->amount === '5.00';
         });
     }
 

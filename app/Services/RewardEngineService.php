@@ -50,6 +50,9 @@ class RewardEngineService
 
     public function __construct(
         protected BinaryTreeService $binaryTree,
+        protected FraudCheckService $fraud,
+        protected RateResolverService $rates,
+        protected StructureResolverService $structures,
     ) {}
 
     /**
@@ -58,45 +61,48 @@ class RewardEngineService
      * Updates the binary tree with the order volume, then credits every
      * applicable reward to the buyer and their upline. Returns a summary.
      *
-     * @return array{credited: float, rewards: int}
+     * @return array{credited: string, rewards: int}
      */
     public function processOrder(Order $order): array
     {
         $buyer = $order->user;
-        $amount = (float) $order->final_amount;
-        $base = MoneyMath::normalize($order->final_amount);
+        $amount = MoneyMath::normalize($order->final_amount);
+        $base = $amount;
 
-        // Place the buyer in the binary tree under their sponsor (idempotent).
+        // OI-2 anti-fraud gate: detect a self-cash-out and SUPPRESS the payout
+        // before any Reward / PayoutLedger is written (D12: no ledger entry).
+        $fraud = $this->fraud->evaluate($buyer);
+        if ($fraud['reasons']) {
+            $order->forceFill(['suspicious' => true, 'fraud_reasons' => $fraud['reasons']]);
+
+            // Save WITHOUT firing model events: the OrderObserver's `updated`
+            // hook would otherwise re-enter processOrder (re-entrancy) and loop
+            // forever. The flag is a terminal state for this order and needs no
+            // events, so suppress them for this single save.
+            Order::withoutEvents(fn () => $order->save());
+
+            return ['credited' => '0.00', 'rewards' => 0];
+        }
+
+        // Place the buyer in the active structure under their sponsor (idempotent).
+        $structure = $this->structures->active();
         $sponsor = $buyer->referred_by ? User::find($buyer->referred_by) : null;
-        $this->binaryTree->place($buyer, $sponsor);
+        $structure->place($buyer, $sponsor);
 
         $credited = '0.00';
         $count = 0;
 
-        // 1. Binary tree: pair & balance bonuses for each affected ancestor.
-        foreach ($this->binaryTree->addVolume($buyer, $amount) as $u) {
-            $ancestor = User::find($u['user_id']);
+        // 1. Structure-specific volume bonuses (pair/balance for binary;
+        //    empty for zero-rate skeletons like Unilevel / Three-Tier).
+        foreach ($structure->volumeBonuses($buyer, $amount) as $bonus) {
+            $ancestor = User::find($bonus['user_id']);
             if (! $ancestor) {
                 continue;
             }
 
-            $pair = $this->binaryTree->pairBonusDelta(
-                $u['old_left'], $u['old_right'], $u['new_left'], $u['new_right'],
-                $this->rate('pair_bonus_percent')
-            );
-            if ($pair > 0) {
-                $this->credit($ancestor, $pair, 'pair_bonus', $order, "پاداش جفت سفارش #{$order->id}");
-                $credited = MoneyMath::add($credited, (string) $pair);
-                $count++;
-            }
-
-            $balance = $this->binaryTree->balanceBonusDelta(
-                $u['old_left'], $u['old_right'], $u['new_left'], $u['new_right'],
-                $this->rate('balance_bonus_percent')
-            );
-            if ($balance > 0) {
-                $this->credit($ancestor, $balance, 'balance_bonus', $order, "پاداش تعادل سفارش #{$order->id}");
-                $credited = MoneyMath::add($credited, (string) $balance);
+            $payable = $this->creditCapped($ancestor, $bonus['amount'], $bonus['type'], $order, "{$bonus['description']} #{$order->id}", $credited);
+            if (MoneyMath::compare($payable, '0') > 0) {
+                $credited = MoneyMath::add($credited, $payable);
                 $count++;
             }
         }
@@ -106,20 +112,24 @@ class RewardEngineService
         if ($sponsor) {
             $bonus = $this->percent($base, 'sponsor_bonus_percent');
             if (MoneyMath::compare($bonus, '0') > 0) {
-                $this->credit($sponsor, $bonus, 'sponsor_bonus', $order, "پاداش اسپانسر سفارش #{$order->id}");
-                $credited = MoneyMath::add($credited, $bonus);
-                $count++;
+                $payable = $this->creditCapped($sponsor, $bonus, 'sponsor_bonus', $order, "پاداش اسپانسر سفارش #{$order->id}", $credited);
+                if (MoneyMath::compare($payable, '0') > 0) {
+                    $credited = MoneyMath::add($credited, $payable);
+                    $count++;
+                }
             }
         }
 
         // 3. Depth bonus (upline levels 2..N, skipping the direct sponsor).
-        $depthLevels = max(1, $this->rate('depth_bonus_levels', 7));
-        foreach ($this->binaryTree->upline($buyer, $depthLevels)->slice(1) as $ancestor) {
+        $depthLevels = max(1, (int) $this->rate('depth_bonus_levels', 7));
+        foreach ($structure->upline($buyer, $depthLevels)->slice(1) as $ancestor) {
             $bonus = $this->percent($base, 'depth_bonus_percent');
             if (MoneyMath::compare($bonus, '0') > 0) {
-                $this->credit($ancestor, $bonus, 'depth_bonus', $order, "پاداش عمق سفارش #{$order->id}");
-                $credited = MoneyMath::add($credited, $bonus);
-                $count++;
+                $payable = $this->creditCapped($ancestor, $bonus, 'depth_bonus', $order, "پاداش عمق سفارش #{$order->id}", $credited);
+                if (MoneyMath::compare($payable, '0') > 0) {
+                    $credited = MoneyMath::add($credited, $payable);
+                    $count++;
+                }
             }
         }
 
@@ -132,16 +142,20 @@ class RewardEngineService
         if ($priorPaid === 0) {
             $bonus = $this->percent($base, 'first_purchase_bonus_percent');
             if (MoneyMath::compare($bonus, '0') > 0) {
-                $this->credit($buyer, $bonus, 'first_purchase_bonus', $order, 'پاداش خرید اول');
-                $credited = MoneyMath::add($credited, $bonus);
-                $count++;
+                $payable = $this->creditCapped($buyer, $bonus, 'first_purchase_bonus', $order, 'پاداش خرید اول', $credited);
+                if (MoneyMath::compare($payable, '0') > 0) {
+                    $credited = MoneyMath::add($credited, $payable);
+                    $count++;
+                }
             }
         } else {
             $bonus = $this->percent($base, 'repeat_purchase_bonus_percent');
             if (MoneyMath::compare($bonus, '0') > 0) {
-                $this->credit($buyer, $bonus, 'repeat_purchase_bonus', $order, 'پاداش خرید تکراری');
-                $credited = MoneyMath::add($credited, $bonus);
-                $count++;
+                $payable = $this->creditCapped($buyer, $bonus, 'repeat_purchase_bonus', $order, 'پاداش خرید تکراری', $credited);
+                if (MoneyMath::compare($payable, '0') > 0) {
+                    $credited = MoneyMath::add($credited, $payable);
+                    $count++;
+                }
             }
         }
 
@@ -154,14 +168,16 @@ class RewardEngineService
             if ($referrer) {
                 $bonus = $this->percent($base, 'referral_bonus_percent');
                 if (MoneyMath::compare($bonus, '0') > 0) {
-                    $this->credit($referrer, $bonus, 'referral_bonus', $order, "پاداش معرفی سفارش #{$order->id}");
-                    $credited = MoneyMath::add($credited, $bonus);
-                    $count++;
+                    $payable = $this->creditCapped($referrer, $bonus, 'referral_bonus', $order, "پاداش معرفی سفارش #{$order->id}", $credited);
+                    if (MoneyMath::compare($payable, '0') > 0) {
+                        $credited = MoneyMath::add($credited, $payable);
+                        $count++;
+                    }
                 }
             }
         }
 
-        return ['credited' => (float) $credited, 'rewards' => $count];
+        return ['credited' => $credited, 'rewards' => $count];
     }
 
     /**
@@ -174,7 +190,53 @@ class RewardEngineService
             ? "reward:{$order->id}:{$user->id}:{$type}"
             : "manual:{$user->id}:{$type}:" . now()->timestamp;
 
-        ProcessReward::dispatch($user->id, $order?->id, $type, (float) MoneyMath::normalize($amount), $description, $key);
+        // Exact decimal string straight through — no float round-trip (§14 rule 14).
+        ProcessReward::dispatch($user->id, $order?->id, $type, MoneyMath::normalize($amount), $description, $key);
+    }
+
+    /**
+     * Credit a reward subject to the per-order payout cap (سقف پاداش §۲۳-۱۸)
+     * and the order-volume budget (کفایت بودجه §۲۳-۱۹).
+     *
+     * By default rewards may never exceed the order's final amount: the payout
+     * is clamped to the order's remaining budget, and once the cap is reached
+     * no further reward for that order is paid (logged, not thrown). This is a
+     * pure safety invariant — no treasury model, no owner decision — that
+     * prevents a single order from funding rewards greater than its volume.
+     *
+     * @return string The amount actually paid (0.00 when fully capped).
+     */
+    protected function creditCapped(
+        User $user, string $amount, string $type, Order $order, string $description, string $creditedSoFar
+    ): string {
+        $remaining = MoneyMath::sub($this->perOrderPayoutCap($order), $creditedSoFar);
+
+        if (MoneyMath::compare($remaining, '0') <= 0) {
+            \Log::warning('Reward capped: per-order payout limit reached', [
+                'order' => $order->id, 'type' => $type, 'user' => $user->id, 'requested' => $amount,
+            ]);
+
+            return '0.00';
+        }
+
+        $payable = MoneyMath::compare($amount, $remaining) <= 0 ? $amount : $remaining;
+        $this->credit($user, $payable, $type, $order, $description);
+
+        return $payable;
+    }
+
+    /**
+     * Maximum total reward payout allowed for a single order.
+     *
+     * Configurable via the `max_reward_percent_of_order` setting (default 100):
+     * by default the total payout on an order cannot exceed the order's final
+     * amount (the incoming volume) — the standard anti-pyramid guard.
+     */
+    protected function perOrderPayoutCap(Order $order): string
+    {
+        $percent = max(0, min((int) $this->rate('max_reward_percent_of_order', 100), 1000));
+
+        return MoneyMath::percent(MoneyMath::normalize($order->final_amount), (string) $percent);
     }
 
     /**
@@ -200,13 +262,18 @@ class RewardEngineService
     }
 
     /**
-     * Read a reward rate from settings (0 if missing).
+     * Read a reward rate from settings as an exact decimal string (0 if missing).
+     *
+     * Approved rates may legitimately be fractional (e.g. 3.5%), so the value
+     * is NEVER cast to int — that would silently truncate the rate and
+     * mis-calculate payouts (§14 rule 14: exact decimals, no float/imprecise).
+     * Non-numeric garbage falls back to 0 rather than producing a bad payout.
      */
-    protected function rate(string $key, int $default = 0): int
+    protected function rate(string $key, string|int $default = 0): string
     {
-        $value = $this->settings()[$key] ?? null;
-
-        return $value !== null ? (int) $value : $default;
+        // OI-3: resolve from the active versioned rate set first, then the
+        // legacy `settings` map, then the default (keeps the historical flow).
+        return $this->rates->rate($key, $default);
     }
 
     /**

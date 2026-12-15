@@ -2,17 +2,19 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\DeletesPublicFiles;
 use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductImage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class ProductController extends Controller
 {
+    use DeletesPublicFiles;
+
     public function index(Request $request): View
     {
         $query = Product::with(['category', 'seller']);
@@ -83,9 +85,7 @@ class ProductController extends Controller
 
         // Delete images from storage
         foreach ($product->images as $image) {
-            if ($image->image && Storage::disk('public')->exists($image->image)) {
-                Storage::disk('public')->delete($image->image);
-            }
+            $this->deletePublicFile($image->image);
         }
 
         $product->images()->delete();
@@ -131,9 +131,7 @@ class ProductController extends Controller
                 ->whereIn('id', $removeIds)
                 ->get()
                 ->each(function ($img) {
-                    if ($img->image && Storage::disk('public')->exists($img->image)) {
-                        Storage::disk('public')->delete($img->image);
-                    }
+                    $this->deletePublicFile($img->image);
                     $img->delete();
                 });
         }

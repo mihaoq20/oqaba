@@ -2,15 +2,17 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Concerns\DeletesPublicFiles;
 use App\Http\Controllers\Controller;
 use App\Models\Brand;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class BrandController extends Controller
 {
+    use DeletesPublicFiles;
+
     public function index(): View
     {
         $brands = Brand::withCount('categories')->latest()->paginate(20);
@@ -49,9 +51,7 @@ class BrandController extends Controller
         $data['slug'] = $this->generateSlug($request->name, $request->input('slug'), $brand->id);
 
         if ($request->hasFile('logo')) {
-            if ($brand->logo && Storage::disk('public')->exists($brand->logo)) {
-                Storage::disk('public')->delete($brand->logo);
-            }
+            $this->deletePublicFile($brand->logo);
             $data['logo'] = $request->file('logo')->store('brands', 'public');
         }
 
@@ -68,9 +68,7 @@ class BrandController extends Controller
             return redirect()->back()->with('error', 'Cannot delete a brand that has categories.');
         }
 
-        if ($brand->logo && Storage::disk('public')->exists($brand->logo)) {
-            Storage::disk('public')->delete($brand->logo);
-        }
+        $this->deletePublicFile($brand->logo);
 
         $brand->delete();
 

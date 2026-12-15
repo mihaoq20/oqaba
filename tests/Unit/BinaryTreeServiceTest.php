@@ -117,7 +117,7 @@ class BinaryTreeServiceTest extends TestCase
         // Delta = 80 - 50 = 30
         $delta = $this->service->pairBonusDelta(100, 50, 100, 80, 10);
 
-        $this->assertSame(3.0, $delta);
+        $this->assertSame('3.00', $delta);
     }
 
     public function test_pair_bonus_delta_zero_when_stronger_leg_grows(): void
@@ -127,7 +127,7 @@ class BinaryTreeServiceTest extends TestCase
         // Delta = 50 - 50 = 0
         $delta = $this->service->pairBonusDelta(100, 50, 150, 50, 10);
 
-        $this->assertSame(0.0, $delta);
+        $this->assertSame('0.00', $delta);
     }
 
     public function test_balance_bonus_delta_when_imbalance_shrinks(): void
@@ -137,7 +137,7 @@ class BinaryTreeServiceTest extends TestCase
         // Reduction = 50 - 20 = 30
         $delta = $this->service->balanceBonusDelta(100, 50, 100, 80, 5);
 
-        $this->assertSame(1.5, $delta);
+        $this->assertSame('1.50', $delta);
     }
 
     public function test_balance_bonus_delta_zero_when_imbalance_grows(): void
@@ -147,7 +147,7 @@ class BinaryTreeServiceTest extends TestCase
         // Reduction = 50 - 100 = -50 (negative, so 0)
         $delta = $this->service->balanceBonusDelta(100, 50, 150, 50, 5);
 
-        $this->assertSame(0.0, $delta);
+        $this->assertSame('0.00', $delta);
     }
 
     public function test_upline_returns_ancestors(): void
@@ -180,7 +180,51 @@ class BinaryTreeServiceTest extends TestCase
         $this->assertCount(1, $updates);
         $this->assertSame($root->id, $updates[0]['user_id']);
         $this->assertSame('left', $updates[0]['leg']);
-        $this->assertSame(0.0, $updates[0]['old_left']);
-        $this->assertSame(100.0, $updates[0]['new_left']);
+        $this->assertSame('0.00', $updates[0]['old_left']);
+        $this->assertSame('100.00', $updates[0]['new_left']);
+    }
+
+    public function test_find_slot_tie_breaks_by_exact_decimal_not_float(): void
+    {
+        // Regression guard for §14 rule 14 (no float math in tree comparison).
+        //
+        // Tree shape:
+        //   root (sponsor)
+        //   ├─ left:   nodeA (left_volume 0.1, right_volume 0.2)   ← exact total 0.30
+        //   └─ right:  nodeB (personal_volume 0.3)                 ← exact total 0.30
+        //
+        // The two branch totals are EXACTLY equal as decimals (0.30 = 0.30),
+        // but differ as IEEE-754 doubles: (0.1 + 0.2) = 0.30000000000000004
+        // while (float) 0.3 = 0.299999999999999988897769753748…. A float-based
+        // comparison would pick the right branch; the exact-decimal one must
+        // treat them as a tie (compare <= 0) and descend LEFT.
+        $sponsor = $this->makeUser();
+        $sponsorNode = $this->service->place($sponsor);
+        $nodeA = $this->rawNode($sponsorNode->id, 'left', ['left_volume' => '0.1', 'right_volume' => '0.2']);
+        $this->rawNode($sponsorNode->id, 'right', ['personal_volume' => '0.3']);
+
+        $newBuyer = $this->makeUser();
+        $node = $this->service->place($newBuyer, $sponsor);
+
+        $this->assertSame($nodeA->id, $node->parent_id, 'Exact-decimal tie must descend into the left branch, not the right.');
+        $this->assertSame('left', $node->position);
+        $this->assertSame(2, (int) $node->level);
+    }
+
+    /**
+     * Insert a binary-tree node with exact decimal volume strings (bypassing
+     * the float round-trip of the DB column casts).
+     */
+    private function rawNode(?int $parentId, string $position, array $volumes): BinaryTree
+    {
+        return BinaryTree::create(array_merge([
+            'user_id' => $this->makeUser()->id,
+            'parent_id' => $parentId,
+            'position' => $position,
+            'level' => 1,
+            'personal_volume' => '0.00',
+            'left_volume' => '0.00',
+            'right_volume' => '0.00',
+        ], $volumes));
     }
 }

@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use App\Support\MoneyMath;
 use RuntimeException;
 
 class PayoutLedger extends Model
@@ -100,6 +101,6 @@ class PayoutLedger extends Model
      */
     public function isReversal(): bool
     {
-        return $this->reversal_of !== null && (float) $this->amount < 0;
+        return $this->reversal_of !== null && MoneyMath::compare((string) $this->amount, '0') < 0;
     }
 }
