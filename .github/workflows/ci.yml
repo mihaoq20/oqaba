@@ -14,6 +14,9 @@ jobs:
   test:
     name: Tests — PHP 8.3 (Linux / SQLite in-memory)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      statuses: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,46 +49,53 @@ jobs:
       - name: Run test suite
         run: php artisan test --compact
 
-      - name: Diagnose and publish failure (curl)
+      - name: "DIAG A: token present"
+        if: failure()
+        run: test -n "${GITHUB_TOKEN:-}"
+
+      - name: "DIAG B: token valid"
+        if: failure()
+        run: |
+          export GH_TOKEN="${GITHUB_TOKEN}"
+          gh api user --jq '.login'
+
+      - name: "DIAG C: capture test output"
         if: failure()
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NO_COLOR: "1"
         run: |
-          set +e
-          php artisan test --compact > CI_TEST_OUT.txt 2>&1
-          TEST_RC=$?
+          php artisan test --compact > CI_TEST_OUT.txt 2>&1 || true
           {
-            echo "# OQABA CI failure log — commit ${GITHUB_SHA}"
-            echo
+            echo "# OQABA CI failure log - commit ${GITHUB_SHA}"
             php -v
-            echo
-            echo '## extensions'
             php -m
-            echo
-            echo '## artisan test --compact (exit ' ${TEST_RC} ')'
+            echo '## artisan test --compact'
             cat CI_TEST_OUT.txt
           } > CI_FAILURE_LOG.md
-          DESC=$(sed 's/\x1b\[[0-9;]*m//g' CI_TEST_OUT.txt | tail -n 15 | tr '\n' ' | ' | cut -c1-139)
-          [ -n "$DESC" ] || DESC='CI failed; see CI_FAILURE_LOG.md on ci-failure-branch'
-          echo "### CI auto-diagnostics" >> "${GITHUB_STEP_SUMMARY}"
-          echo "status desc: ${DESC}" >> "${GITHUB_STEP_SUMMARY}"
-          echo '## tail of test output' >> "${GITHUB_STEP_SUMMARY}"
-          tail -n 40 CI_TEST_OUT.txt >> "${GITHUB_STEP_SUMMARY}"
-          echo '## commit status POST' >> "${GITHUB_STEP_SUMMARY}"
-          STATUS_OUT=$(curl -s -X POST "https://api.github.com/repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            -d "$(php -r 'echo json_encode(["state"=>"failure","description"=>$argv[1],"context"=>"ci/diag"]);' "$DESC")")
-          echo "${STATUS_OUT:0:400}" >> "${GITHUB_STEP_SUMMARY}"
-          echo '## contents API PUT' >> "${GITHUB_STEP_SUMMARY}"
+          echo "log size: $(wc -c < CI_FAILURE_LOG.md)"
+
+      - name: "DIAG D: post commit status"
+        if: failure()
+        run: |
+          export GH_TOKEN="${GITHUB_TOKEN}"
+          DESC=$(sed -e 's/\x1b\[[0-9;]*m//g' CI_TEST_OUT.txt | tail -n 8 | tr '\n' ' ' | cut -c1-120)
+          DESC=$(printf '%s' "${DESC}" | tr -cd '\11\12\15\40-\176')
+          [ -n "$DESC" ] || DESC='CI failed - see CI_FAILURE_LOG.md on ci-failure-branch'
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state=failure \
+            -f description="${DESC}" \
+            -f context=ci/diag
+
+      - name: "DIAG E: publish log file"
+        if: failure()
+        run: |
+          export GH_TOKEN="${GITHUB_TOKEN}"
           B64=$(base64 -w0 CI_FAILURE_LOG.md)
-          CONTENTS_OUT=$(curl -s -X PUT "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/CI_FAILURE_LOG.md" \
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            -d "$(php -r 'echo json_encode(["message"=>"CI failure log for ".getenv("GITHUB_SHA"),"content"=>$argv[1],"branch"=>"ci-failure-branch"]);' "$B64")")
-          echo "${CONTENTS_OUT:0:400}" >> "${GITHUB_STEP_SUMMARY}"
-          echo "diag done" >> "${GITHUB_STEP_SUMMARY}"
-          echo "diag done"
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/CI_FAILURE_LOG.md" \
+            -f message="CI failure log for ${GITHUB_SHA}" \
+            -f content="${B64}" \
+            -f branch=ci-failure-branch
+
+      - name: "DIAG F: verify branch exists"
+        if: failure()
+        run: curl -sf "https://api.github.com/repos/${GITHUB_REPOSITORY}/branches/ci-failure-branch" > /tmp/diag-branch.json
