@@ -2,13 +2,14 @@
 
 > این فایل «حافظه‌ی کاری پایدار» مأموریت خودکار است (بند ۵ و ۲۶ ماسترپرامپت).
 > هر نشست جدید باید اول این فایل را بخواند، سپس ادامه دهد.
-> آخرین به‌روزرسانی: ۱۴۰۵/۰۹/۲۳ (2026-12-15) — فاز ۱۱
+> آخرین به‌روزرسانی: ۱۴۰۵/۰۹/۲۳ (2026-12-15) — فاز ۱۲
 
 ## ۱) وضعیت فعلی در یک نگاه
 
 | شاخص | وضعیت |
 |---|---|
 | اجرای پروژه | ✅ سالم (Laravel 13 / PHP 8.3 / SQLite) |
+| Git/CI (OI-15) | ✅ **فاز ۱۲** (محلّی) — مخزنِ git (۳ commit) + `.gitignore` + `.github/workflows/ci.yml` (GitHub Actions، PHP 8.3، Linux) — ⏳ remote GitHub = OWNER_DECISION |
 | سوت تست | ✅ **۲۵۲ تست** (۷۶۴ assertion) — **منطقی سبز**؛ ⚠️ OI-18: تحت بار کامل سوت گاهی **کرش native (segfault)** PHP/CLI (`0xC0000005`/`0xC000000D`) در **هر دو بیلد** 8.3.33/8.3.36 — **ناکام منطقی نیست**؛ `--process-isolation` حلش نمی‌کند؛ **راه‌حل قطعی: CI لینوکس** |
 | race-condition / queue (OI-8) | ✅ **فاز ۹** — `ShouldBeUnique` (uniqueId = idempotencyKey, 30s) + `lockForUpdate` + `ConcurrentRewardTest` (۶ تست) |
 | reconcile ledger↔balance (OI-4 / §۲۳-۲۲) | ✅ **فاز ۵** — `php artisan reconcile:ledger` (report/fix + `--user`/`--tolerance`/`--json`، exit 0/1) + **سکولِ روزانه (report-only)** در `routes/console.php` + ۷ تست سبز |
@@ -118,7 +119,15 @@
 - **مستندات هم‌زمان**: OI-8 در `OPEN_ISSUES.md` → ✅؛ `IMPLEMENTATION_STATUS.md` → ✅؛ `ROADMAP.md` (6.1 → ✅)؛ `TESTING.md` (شمارش → ۲۲۷ + `ConcurrentRewardTest`)؛ `CHANGELOG.md` (فاز ۹).
 - **یادداشت:** `ShouldBeUnique` در `sync` driver no-op است (queue lock)؛ محافظت واقعی در application-level (`idempotency key check` + `lockForUpdate`). برای production: Redis queue + `php artisan queue:work` لازم است.
 
-### فاز ۱۱ — audit رویدادهای مالی + مرورِ admin (این نشست)
+### فاز ۱۲ — Git/CI (OI-15، این نشست)
+- **وضعیت اولیه:** مخزنِ git از قبل وجود داشت (۲ commit) ولی git در PATH نبود؛ gitِ Laragon در `C:\laragon\bin\git` (2.47.1) پیدا شد و user نامزد (`OQABA Dev <dev@oqaba.local>`).
+- **کارهای انجام‌شده:**
+  - `.gitignore` — سخت‌گیرانه‌تر: `.env.backup-*`، `.t*.txt`، `.test_out.txt` (فایل‌های زباله‌ی dev).
+  - **`.github/workflows/ci.yml` (جدید)** — GitHub Actions روی `ubuntu-latest`: PHP 8.3 (bcmath/mbstring/fileinfo/pdo_sqlite) + cache Composer + `composer install` + `.env.example`/`key:generate` + **`composer audit`** + **`php artisan test --compact`** + خروجی JSON در صورتِ ناکامی. trigger: push/PR به `main` + `workflow_dispatch`.
+  - **Commit `0321f8f`:** ۸۲ فایل (تمامِ فازهای ۲–۱۱ + CI) — working tree تمیز.
+- **باقی‌مانده (نیاز به مالک):** ایجادِ مخزن در GitHub/GitLab + `git remote add origin ...` + `git push` — پس از آن CI روی لینوکس اجرا می‌شود و ردّیابیِ OI-18 بسته می‌شود.
+
+### فاز ۱۱ — audit رویدادهای مالی + مرورِ admin (نشست پیشین)
 - **audit trail رویدادهای مالی** (OI-11 ادامه / §۲۳):
   - `TransferService` — `transfer.completed` در **داخلِ تراکنش** audit می‌شود (rollback با transfer)؛ replay به‌جای ثبتِ مجدد، رویداد `transfer.replayed` log می‌کند (attempt = رویدادِ امنیتی؛ تغییر ledger نمی‌کند).
   - `RateVersionController` — `rate.created` / `rate.updated` (سنتاس‌شاتِ old/new) / `rate.deactivated` (سنتاس‌شات پیش از غیرفعال‌سازی).

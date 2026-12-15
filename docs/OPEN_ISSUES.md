@@ -35,7 +35,7 @@
 |---|---|---|
 | OI-13 | نرخ‌های پاداش مصوب (§۱۳.۱) | OWNER_DECISION_REQUIRED |
 | OI-14 | درگاه پرداخت واقعی / USDT (§۱۴-۱۸) | BLOCKED |
-| OI-15 | Git/CI (Git روی سیستم نیست) | BLOCKED — پیشنهاد: نصب Git + GitHub Actions برای تست ویندوز/لینوکس |
+| OI-15 | Git/CI | ✅ IMPLEMENTED (محلّی) + ⏳ REMOTE | مخزنِ git (۳ commit)، `.gitignore` سخت‌گیرانه، **`.github/workflows/ci.yml`** (GitHub Actions: PHP 8.3 + bcmath + SQLite، `composer audit` + `php artisan test`) — **باقی‌مانده: remote روی GitHub (تصمیمِ مالک)**؛ CI لینوکس = راه‌حلِ OI-18 |
 
 ## بازمحور / تمیزی (اولویت ۳ — غیرمالی، بدون اثر عملکردی)
 

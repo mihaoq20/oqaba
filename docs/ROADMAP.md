@@ -41,7 +41,7 @@
 |---|---|---|---|
 | 6.1 | **Redis/queue واقعی** + تستِ race-condition | OI-8 / §۲۳-۱۷ | ✅ `ShouldBeUnique` (uniqueId=idempotencyKey) + `lockForUpdate` + `ConcurrentRewardTest` (۶ تست) | ✅ idempotent replay guard + overdraw guard + ShouldBeUnique contract |
 | 6.2 | **Rate-limit روی API** (گروه `v1`) | OI-10 | ✅ limiters `auth`/`transfer`/`rewards` + group `api` + `RateLimitTest` (۲ تست) |
-| 6.3 | **Git + CI روی لینوکس** ← بسته‌کردن ردّیابیِ OI-18 | OI-15, OI-18 | GitHub Actions |
+| 6.3 | **Git + CI روی لینوکس** ← بسته‌کردن ردّیابیِ OI-18 | OI-15, OI-18 | ✅ (محلّی) مخزنِ git + `.gitignore` + **`.github/workflows/ci.yml`** (GitHub Actions: PHP 8.3، `composer audit` + `artisan test`) + commit `0321f8f` | ⏳ remote GitHub (تصمیمِ مالک) → سپس CI لینوکس = بسته‌شدنِ OI-18 |
 | 6.4 | **امنیت**: `composer audit`، CORS/HSTS، لاگِ امنیتی | OI-11 | ✅ `SecurityHeadersMiddleware` + `composer audit` script + `SecurityHeadersTest` (۳ تست) + **audit log** (فاز ۱۰: `AuditLog` model + `UserObserver` + `AuditLogTest` ۱۰ تست + `config/cors.php`) + **فاز ۱۱: audit رویدادهای مالی** (`transfer.completed`/`transfer.replayed` + `rate.created`/`rate.updated`/`rate.deactivated`) + **مرور admin** (`AuditLogController` + `AuditLogAdminBrowseTest` ۹ تست + `AuditLogFinancialTest` ۶ تست) + رفع باگ `effective_from` در `RateVersionController` |
 
 ## فاز ۷ — در انتظارِ تصمیمِ مالک (BLOCKED)

@@ -20,7 +20,7 @@
 | OI-12 | PWA / موبایل | ❌ NOT_IMPLEMENTED | — | roadmap |
 | OI-13 | نرخ‌های پاداش مصوب | ⛔ OWNER_DECISION | — | همه rates = 0 (پیش‌فرض امن) |
 | OI-14 | درگاه پرداخت واقعی / USDT | ⛔ BLOCKED | — | mock-only |
-| OI-15 | Git/CI | ⛔ BLOCKED | — | Git روی سیستم نیست |
+| OI-15 | Git/CI | ✅ IMPLEMENTED (محلّی) | ✅ | مخزن + `.gitignore` + GitHub Actions `ci.yml` (PHP 8.3، Linux) — remote GitHub = OWNER_DECISION |
 | OI-16 | ناهماهنگی ابعاد amount | ✅ IMPLEMENTED | ✅ | مهاجرت `2026_12_13_000004` — SQLite سبز |
 | OI-17 | کامنت‌های فرسوده | ✅ IMPLEMENTED | ✅ | مهاجرت `2026_12_13_000004` — SQLite سبز |
 
@@ -57,6 +57,6 @@
 2. **درگاه پرداخت:** OI-14
 3. **Queue:** اتصال Redis + `php artisan queue:work` (OI-8)
 4. **DB:** اجرای `php artisan migrate` روی MySQL (OI-16/17)
-5. **CI:** نصب Git + GitHub Actions (OI-15)
+5. **CI:** اتصالِ remote GitHub + اجرای workflow (OI-15 — workflow آماده است)
 6. **Rate limiting:** Redis backend (جاری: database)
 7. **مقیاس‌پذیری:** load test برای 999M کاربران (§۱۲)

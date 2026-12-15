@@ -2,6 +2,11 @@
 
 ## 1405/09/23 — 2026-12-15
 
+### فاز ۱۲ — Git/CI (OI-15 — بخشِ محلّی)
+- **Git/CI:** `.gitignore` سخت‌گیرانه‌تر (`.env.backup-*`، `.t*.txt`، `.test_out.txt`) + **`.github/workflows/ci.yml` (جدید)** — GitHub Actions روی `ubuntu-latest`: PHP 8.3 (`bcmath`/`mbstring`/`fileinfo`/`pdo_sqlite`) + cache Composer + `composer install` + `.env.example`/`key:generate` + **`composer audit`** + **`php artisan test --compact`** + خروجی JSON در ناکامی. Trigger: push/PR به `main` + `workflow_dispatch`.
+- **Commit `0321f8f`:** ۸۲ فایل (فازهای ۲–۱۱ + CI) — working tree تمیز.
+- **باقی‌مانده (تصمیمِ مالک):** remote GitHub/GitLab + `git push` → اجرای CI روی لینوکس = بسته‌شدن ردّیابیِ **OI-18**.
+
 ### فاز ۱۱ — audit trail رویدادهای مالی + مرور admin: OI-11 ادامه (§۲۳)
 - **Feature (امنیت — OI-11 ادامه):**
   - `TransferService` — `transfer.completed` در **داخلِ تراکنش** audit می‌شود (rollback با transfer)؛ replay به‌جای ثبتِ مجدد، رویداد `transfer.replayed` log می‌کند (attempt = رویداد امنیتی).
